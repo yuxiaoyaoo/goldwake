@@ -159,6 +159,7 @@ function stageShot(name) {
   } else if (name === 'chart') {
     // Out by the broken red gate with two lilies open behind.
     sail(3.05, -1);
+    g.t = 74; // two bells in, the clock reads 1:14, not the staging 0:03
     g.boat.x = 2380; g.boat.y = 1620; g.boat.heading = -0.5;
     g.wake = [];
     const gate = g.bells[3];
@@ -175,6 +176,7 @@ function stageShot(name) {
     for (const b of g.bells.slice(0, 5)) { b.lit = true; b.bloom = 1; }
     g.won = true;
     g.wonAt = 168;
+    g.t = 168; // HUD clock and dawn-card time agree: 2:48
     g.dawn = 1;
     g.doubles = 1;
     g.score = 3920;

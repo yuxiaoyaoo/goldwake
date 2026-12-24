@@ -41,6 +41,76 @@ function visible(cam, x, y, pad = 260) {
   return sx > -pad && sx < cam.w + pad && sy > -pad && sy < cam.h + pad;
 }
 
+// Screen-space rectangles the HUD panels will cover this frame. World
+// labels (landmarks, bells, guide hints) are skipped when they would fall
+// under a panel, so no half-hidden chart text ghosts through the HUD.
+let hudRects = [];
+let hudW = 1280;
+function computeHudRects(ctx, g, ui) {
+  hudW = ui.w;
+  const { w, h } = ui;
+  const rects = [
+    { x: 16, y: 16, w: 308, h: 92 },              // title + petals
+    { x: w - 216, y: 16, w: 200, h: 92 },         // score / time
+    { x: 16, y: h - 86, w: 352, h: 70 },          // controls
+  ];
+  if (w > 760) {
+    const cw = Math.min(340, w * 0.34);
+    rects.push({ x: w / 2 - cw / 2, y: 16, w: cw, h: 40 }); // compass
+  }
+  // Objective banner, measured at its real width under the compass.
+  let banner = '';
+  if (!g.started) banner = 'Hold ← to circle the First Bell';
+  else if (g.t < g.messageUntil) banner = g.message;
+  else if (!g.won) {
+    const near = nearestUnlit(g);
+    banner = near ? `Next: ${near.bell.name} · ${Math.round(near.dist / 46)} hulls away` : '';
+  } else banner = 'Dawn restored — keep sailing for the remaining bells';
+  if (banner) {
+    ctx.font = 'italic 600 19px Georgia, serif';
+    const bw = ctx.measureText(banner).width * 1.15 + 44;
+    rects.push({ x: w / 2 - bw / 2, y: 68, w: bw, h: 40 });
+  }
+  const mw = Math.min(248, w * 0.34);
+  const mh = mw * (WORLD.h / WORLD.w);
+  rects.push({ x: w - mw - 24, y: h - mh - 42, w: mw + 16, h: mh + 36 }); // chart
+  if (!g.started) rects.push({ x: w / 2 - 168, y: h - 118, w: 336, h: 36 }); // chips
+  if (g.won && ui.showDawnCard) {
+    const pw = Math.min(520, w - 40);
+    rects.push({ x: (w - pw) / 2, y: Math.max(120, h * 0.2), w: pw, h: 292 }); // dawn card
+  }
+  return rects;
+}
+
+// Draw a centred world label where no HUD panel will cover it: try the
+// label's own spot first, then nearby offsets, and skip it only if every
+// candidate would sit under a panel or off-screen.
+function worldLabel(ctx, text, x, y) {
+  const tw = ctx.measureText(text).width * 1.3 + 10;
+  const offsets = [[0, 0], [0, 30], [0, -30], [0, 60], [-160, 0], [160, 0],
+    [-220, 0], [220, 0], [-160, 30], [160, 30], [-160, -30], [160, -30]];
+  for (const [dx, dy] of offsets) {
+    const box = { x: x + dx - tw / 2, y: y + dy - 16, w: tw, h: 22 };
+    if (box.x < 4 || box.x + box.w > hudW - 4 || box.y < 2) continue;
+    const covered = hudRects.some((r) =>
+      box.x < r.x + r.w + 2 && box.x + box.w > r.x - 2 &&
+      box.y < r.y + r.h + 2 && box.y + box.h > r.y - 2);
+    if (!covered) {
+      // A soft ink pill behind the text keeps chart labels readable over
+      // gates, petals and sonar rings alike.
+      const pw = ctx.measureText(text).width * 1.35 + 16;
+      ctx.save();
+      ctx.fillStyle = 'rgba(10,18,44,0.48)';
+      ctx.beginPath();
+      ctx.roundRect(x + dx - pw / 2, y + dy - 15, pw, 21, 10);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillText(text, x + dx, y + dy);
+      return;
+    }
+  }
+}
+
 function drawSea(ctx, g, decor, cam) {
   const dawn = g.dawn;
   const grad = ctx.createLinearGradient(0, 0, 0, cam.h);
@@ -361,7 +431,7 @@ function drawLandmark(ctx, g, cam, lm, decor) {
   const labelY = lm.kind === 'gate'
     ? sy - (lm.r * 0.78 + 18) * cam.scale
     : sy + (lm.r * 0.72 + 26) * cam.scale;
-  ctx.fillText(lm.name.toUpperCase(), sx, labelY);
+  worldLabel(ctx, lm.name.toUpperCase(), sx, labelY);
 }
 
 function drawTufts(ctx, g, cam, decor) {
@@ -474,7 +544,7 @@ function drawBell(ctx, g, cam, bell) {
   ctx.font = `600 ${Math.max(10, 13.5 * s)}px Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.fillStyle = bell.lit ? 'rgba(255,224,138,0.95)' : 'rgba(243,234,210,0.82)';
-  ctx.fillText(bell.name, sx, sy + 74 * s);
+  worldLabel(ctx, bell.name, sx, sy + 74 * s);
 }
 
 function drawGuides(ctx, g, cam) {
@@ -519,7 +589,7 @@ function drawGuides(ctx, g, cam) {
       ctx.font = `italic 600 ${Math.max(12, 16 * s)}px Georgia, serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(255,224,138,0.9)';
-      ctx.fillText('one long loop can catch both twins', mx, my - 168 * s);
+      worldLabel(ctx, 'one long loop can catch both twins', mx, my - 168 * s);
     }
   }
 }
@@ -665,7 +735,7 @@ function drawParticles(ctx, cam, particles) {
 }
 
 function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(10,18,44,0.72)';
+  ctx.fillStyle = 'rgba(10,18,44,0.88)';
   ctx.strokeStyle = 'rgba(242,193,78,0.55)';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -777,8 +847,8 @@ function drawHud(ctx, g, ui) {
     petalIcon(ctx, 46 + i * 40, 94, i < lit, 0.82);
   }
   ctx.fillStyle = 'rgba(243,234,210,0.75)';
-  ctx.font = '600 12px Georgia, serif';
-  ctx.fillText(`${lit} / ${BLOOMS_TO_WIN} petals · ${lit} of 6 bells`, 196, 99);
+  ctx.font = '600 11.5px Georgia, serif';
+  ctx.fillText(`petals ${Math.min(lit, BLOOMS_TO_WIN)}/${BLOOMS_TO_WIN} · bells ${lit}/6`, 178, 99);
 
   // Score / time / difficulty, top-right.
   panel(ctx, w - 216, 16, 200, 92);
@@ -791,7 +861,7 @@ function drawHud(ctx, g, ui) {
   ctx.fillText(`time ${fmtTime(g.t)} · ${g.diff.label}`, w - 32, 70);
   ctx.fillStyle = 'rgba(243,234,210,0.66)';
   ctx.font = '600 12px Georgia, serif';
-  const best = ui.best ? `best ${ui.best}` : 'no dawn yet';
+  const best = g.won ? 'dawn restored' : ui.best ? `best ${ui.best}` : 'no dawn yet';
   ctx.fillText(`${best}${ui.muted ? ' · muted' : ''}`, w - 32, 90);
 
   // Compass ribbon, top-centre.
@@ -872,7 +942,7 @@ function drawHud(ctx, g, ui) {
   ctx.fillText('Release — sail straight · Shift — catch wind', 32, h - 38);
   ctx.fillStyle = 'rgba(243,234,210,0.62)';
   ctx.font = '600 12px Georgia, serif';
-  ctx.fillText('Touch: hold either half · P pause · H help · M mute · R restart', 32, h - 20);
+  ctx.fillText('Touch halves · P pause · H help · M mute · R restart', 32, h - 20);
 
   drawMinimap(ctx, g, w, h);
 
@@ -896,7 +966,7 @@ function drawHud(ctx, g, ui) {
       ctx.font = '700 12px Georgia, serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = GOLD_BRIGHT;
-      ctx.fillText(near.bell.name, ex, ey + 30);
+      worldLabel(ctx, near.bell.name, ex, ey + 30);
     }
   }
 }
@@ -975,6 +1045,7 @@ function drawOverlay(ctx, g, ui) {
 export function draw(ctx, g, decor, particles, ui) {
   const cam = cameraFor(g, ui.w, ui.h);
   ui.cam = cam;
+  hudRects = computeHudRects(ctx, g, ui);
   drawSea(ctx, g, decor, cam);
   drawKoi(ctx, g, cam);
   for (const lm of LANDMARKS) drawLandmark(ctx, g, cam, lm, decor);
